@@ -93,7 +93,7 @@ private:
 
     // external MIDI clock (standalone)
     double clockPpq = 0.0, clockBpm = 120.0, lastTickTime = -1.0, sampleCounter = 0.0, lastClockSeen = -1.0e9;
-    bool   clockRunning = false;
+    bool   clockRunning = false, clockStarted = false;
     double currentSampleRate = 48000.0;
 
     // the app's own MIDI output port (created and destroyed on the message thread, used by the audio thread)

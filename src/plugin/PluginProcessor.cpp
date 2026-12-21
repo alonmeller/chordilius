@@ -17,7 +17,7 @@ ChordiliusProcessor::ChordiliusProcessor()
     midiMap.onChange = [this] { globalDirty = true; };
     loadGlobal();
 
-    midiMap.setInsideHost (! isStandalone());      // many hosts merge all MIDI channels before the plugin
+    midiMap.setChordPadsAnyChannel (! isStandalone());      // many hosts merge all MIDI channels before the plugin
 
     startTimerHz (20);
 }
@@ -100,8 +100,8 @@ void ChordiliusProcessor::handleMidi (const juce::MidiMessage& m, int offset)
         if (clockRunning) clockPpq += 1.0 / 24.0;
         return;
     }
-    if (m.isMidiStart())    { clockRunning = true; clockPpq = 0.0; return; }
-    if (m.isMidiContinue()) { clockRunning = true; return; }
+    if (m.isMidiStart())    { clockRunning = true; clockStarted = true; clockPpq = 0.0; return; }
+    if (m.isMidiContinue()) { clockRunning = true; clockStarted = true; return; }
     if (m.isMidiStop())     { clockRunning = false; return; }
     if (m.isActiveSense())  return;
 
@@ -279,7 +279,9 @@ void ChordiliusProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             }
         }
     }
-    if (! host.valid && (sampleCounter - lastClockSeen) < currentSampleRate * 0.5)
+    // MIDI clock counts only once a Start has been received: a keyboard that merely idles its clock must not take over the tempo
+    if ((sampleCounter - lastClockSeen) >= currentSampleRate * 0.5) clockStarted = false;
+    if (! host.valid && clockStarted)
     {
         host.valid = true;
         host.bpm = clockBpm;
@@ -336,7 +338,9 @@ juce::String ChordiliusProcessor::lastMidiText() const
 void ChordiliusProcessor::scanDevices()
 {
     juce::StringArray names;
-    for (const auto& d : juce::MidiInput::getAvailableDevices()) names.add (d.name);
+    for (const auto& d : juce::MidiInput::getAvailableDevices())
+        if (! d.name.trim().equalsIgnoreCase ("Chordilius"))          // (our own MIDI output port is not a keyboard)
+            names.add (d.name);
 
     juce::StringArray fresh;
     for (const auto& nme : names)
@@ -347,6 +351,7 @@ void ChordiliusProcessor::scanDevices()
 
     const int match = midiMap.matchDevices (names);
     controllerSeen = match >= 0;
+    midiMap.setChordPadsAnyChannel (controllerSeen);        // an M-VAVE is connected: its keys never reach the pad notes
     if (match >= 0)
     {
         juce::String found;

@@ -7,6 +7,10 @@
 
 #include "PluginEditor.h"
 
+#if JUCE_MAC
+ #include <CoreFoundation/CoreFoundation.h>
+#endif
+
 namespace
 {
 class ChordiliusStandaloneApp final : public juce::JUCEApplication,
@@ -81,7 +85,7 @@ public:
        #if JUCE_MAC
         {   // how the app's own MIDI port looks from the input side (it must never be opened as an input)
             auto out = juce::MidiOutput::createNewDevice ("Chordilius");
-            juce::Thread::sleep (400);
+            CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.8, false);      // let CoreMIDI tell this process about the new port
             juce::String seen;
             for (const auto& d : juce::MidiInput::getAvailableDevices()) seen << "[" << d.name << "] ";
             std::cout << "selftest midi port " << (out != nullptr ? "created" : "NOT created") << "; inputs seen: " << seen << std::endl;

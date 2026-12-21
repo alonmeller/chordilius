@@ -240,7 +240,7 @@ void MidiMap::rebuild()
         const int idx = next->count++;
         next->list[idx] = b;
         int ch = juce::jlimit (0, 16, (int) b.channel);
-        if (b.src == Src::Note && (anyChannelPads || (insideHost && b.dst == Dst::Pad))) ch = 0;
+        if (b.src == Src::Note && (anyChannelPads || (chordPadsAnyChannel && b.dst == Dst::Pad))) ch = 0;
         switch (b.src)
         {
             case Src::Note:    next->note[ch][b.number & 127] = (int16_t) idx; break;

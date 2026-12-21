@@ -840,7 +840,14 @@ ChordiliusEditor::ChordiliusEditor (ChordiliusProcessor& p)
         c->setMinimumSize (baseW * 7 / 10, baseH * 7 / 10);
         c->setMaximumSize (baseW * 2, baseH * 2);
     }
-    const double scale = juce::jlimit (0.7, 2.0, (double) proc.prefs().getProperty ("uiScale", 1.0));
+    double scale = juce::jlimit (0.7, 2.0, (double) proc.prefs().getProperty ("uiScale", 1.0));
+    if (const auto* screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+    {
+        // never open larger than the screen (small laptops): leave room for the title bar and the task bar
+        const auto area = screen->userBounds;
+        const double fit = juce::jmin ((area.getWidth() - 24.0) / (double) baseW, (area.getHeight() - 72.0) / (double) baseH);
+        if (fit > 0.3) scale = juce::jlimit (0.7, 2.0, juce::jmin (scale, fit));
+    }
     setSize ((int) std::lround (baseW * scale), (int) std::lround (baseH * scale));
     layout();
     startTimerHz (30);
