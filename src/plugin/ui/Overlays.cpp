@@ -198,8 +198,12 @@ SetupPanel::SetupPanel (Ui& u) : OverlayBase (u, "Controller set-up", 900, 580)
         message = "Back to the built-in M-VAVE SMK-25 mapping.";
         repaint();
     };
+    midiPort.setToggleState (ui.proc.midiPortEnabled(), juce::dontSendNotification);
+    midiPort.onClick = [this] { ui.proc.setMidiPortEnabled (midiPort.getToggleState()); };
     for (auto* c : std::initializer_list<juce::Component*> { &profileBox, &anyChannel, &startButton, &skipButton, &resetButton })
         addAndMakeVisible (c);
+    addChildComponent (midiPort);
+    midiPort.setVisible (ui.proc.canHaveMidiPort());
     skipButton.setVisible (false);
 }
 
@@ -214,6 +218,7 @@ void SetupPanel::layoutPanel (juce::Rectangle<int> p)
     skipButton.setBounds (p.getX() + 186, p.getBottom() - 54, 110, 36);
     resetButton.setBounds (p.getX() + 304, p.getBottom() - 54, 176, 36);
     diagram = { p.getX() + 470, p.getY() + 84, p.getWidth() - 498, 330 };
+    midiPort.setBounds (diagram.getX(), diagram.getBottom() + 12, diagram.getWidth(), 28);
 }
 
 void SetupPanel::startStep (int s)
@@ -276,6 +281,8 @@ void SetupPanel::tick()
         const int k = ui.engine.status.lastKey.load();
         if (k >= 0) { lowKey = k; startStep (5); }
     }
+    if (midiPort.getToggleState() != ui.proc.midiPortEnabled())
+        midiPort.setToggleState (ui.proc.midiPortEnabled(), juce::dontSendNotification);
     repaint (panel);
 }
 
@@ -323,6 +330,15 @@ void SetupPanel::paintPanel (juce::Graphics& g, juce::Rectangle<int> p)
     g.setFont (look::mono (14.0f));
     g.setColour (look::mint);
     g.drawText (ui.proc.lastMidiText(), textArea.getX(), textArea.getBottom() - 28, textArea.getWidth(), 20, juce::Justification::centredLeft);
+
+    if (midiPort.isVisible())
+    {
+        g.setFont (look::text (13.0f));
+        g.setColour (ui.proc.midiOutPaused() ? look::amber : look::muted);
+        g.drawFittedText (ui.proc.midiOutPaused() ? juce::String ("A MIDI loop was detected, so the MIDI output is paused until Chordilius is restarted.")
+                                                  : juce::String ("They get a MIDI input named Chordilius: what you hear on channel 1, bass on 2, whole chords on 3, drums on 4."),
+                          midiPort.getX() + 2, midiPort.getBottom() + 2, midiPort.getWidth() - 4, 34, juce::Justification::topLeft, 2);
+    }
 
     // ---- schematic of a pad keyboard: what to touch, and what each control does
     const auto d = diagram.toFloat();

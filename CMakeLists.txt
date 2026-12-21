@@ -5,7 +5,10 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum macOS version")
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "")
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-project(Chordilius VERSION 1.0.0 LANGUAGES C CXX)
+# The automatic build passes -DCHORDILIUS_VERSION_NUMBER=1.0.<build number> so every download has its own version.
+set(CHORDILIUS_VERSION_NUMBER "1.0.0" CACHE STRING "Version written into the app, the plugins and the installers")
+
+project(Chordilius VERSION ${CHORDILIUS_VERSION_NUMBER} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

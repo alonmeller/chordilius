@@ -60,6 +60,11 @@ public:
     bool padsAnyChannel() const              { return anyChannelPads; }
     void setPadsAnyChannel (bool b)          { anyChannelPads = b; rebuild(); }
 
+    /** Inside a DAW the chord pads are recognised on any MIDI channel, because many hosts (Ableton Live,
+        GarageBand...) merge all channels into one before the plugin. Not saved with the settings. */
+    void setInsideHost (bool b)              { insideHost = b; rebuild(); }
+    bool isInsideHost() const                { return insideHost; }
+
     /** Index of the built-in profile whose name fragments match one of the devices, or -1. */
     int  matchDevices (const juce::StringArray& deviceNames) const;
 
@@ -106,6 +111,7 @@ private:
     std::vector<cmap::Profile> profiles;
     int  current = 0;
     bool anyChannelPads = false;
+    bool insideHost = false;
 
     std::atomic<cmap::Lookup*> table { nullptr };
     std::vector<std::unique_ptr<cmap::Lookup>> retired;

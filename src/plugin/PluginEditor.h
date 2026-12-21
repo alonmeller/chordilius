@@ -80,6 +80,7 @@ public:
     explicit DisplayPanel (Ui& ui);
     void paint (juce::Graphics&) override;
     void showMessage (const juce::String& title, const juce::String& value);
+    void clearMessage() { msgTicks = 0; }
     void tick();
 private:
     void paintHeader (juce::Graphics&, juce::Rectangle<float>);
@@ -168,8 +169,10 @@ private:
     float phase = 0.0f;
 
     // computer keyboard
-    std::map<int, int> qwertyDown;        // key code -> note or -(pad + 1)
+    struct QwertyKey { int value = 0; int altCode = 0; };   // note or -(pad + 1); second key code to poll
+    std::map<int, QwertyKey> qwertyDown;                    // key code -> what it is holding
     int qwertyOctave = 0;
+    bool hebrewLayout = false;                              // the last letter typed came from a Hebrew layout
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChordiliusEditor)
 };

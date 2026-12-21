@@ -52,6 +52,12 @@ public:
     int  midiActivityCounter() const           { return midiCounter.load(); }
     void saveGlobalSoon()                      { globalDirty = true; }
     juce::ValueTree& prefs()                   { return prefsTree; }
+
+    // ---- MIDI output port of the app: other music apps see it as a MIDI input named "Chordilius"
+    bool canHaveMidiPort() const;
+    bool midiPortEnabled() const               { return (bool) prefsTree.getProperty ("midiPort", false); }
+    void setMidiPortEnabled (bool on)          { prefsTree.setProperty ("midiPort", on, nullptr); globalDirty = true; }
+    bool midiOutPaused() const                 { return feedbackTripped.load(); }
     std::function<void (const juce::String&)> onToast;
 
     static juce::File globalFile();
@@ -90,9 +96,16 @@ private:
     bool   clockRunning = false;
     double currentSampleRate = 48000.0;
 
-   #if JUCE_MAC
-    std::unique_ptr<juce::MidiOutput> virtualOut;
-   #endif
+    // the app's own MIDI output port (created and destroyed on the message thread, used by the audio thread)
+    std::unique_ptr<juce::MidiOutput> portOwner;
+    std::atomic<juce::MidiOutput*> port { nullptr };
+    int portCloseTicks = 0;
+
+    // feedback guard: if our own MIDI output finds its way back in, the output is paused
+    std::atomic<bool> feedbackTripped { false };
+    bool   feedbackAnnounced = false;
+    int    noteOnBurst = 0;
+    double burstWindowStart = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChordiliusProcessor)
 };

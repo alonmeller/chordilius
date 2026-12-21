@@ -237,7 +237,9 @@ Sound bassVA (const char* name, int waveA, int waveB, float mixB, float sub, flo
 {
     Sound s = make (name, kEngVA, kFxDrive, {});
     VaP& p = s.va;
-    p.waveA = waveA; p.waveB = waveB; p.fineB = 6.0f; p.mixB = mixB; p.sub = sub;
+    // No sub-oscillator on bass sounds: an octave below the bass register is only rumble and costs headroom.
+    (void) sub;
+    p.waveA = waveA; p.waveB = waveB; p.fineB = 6.0f; p.mixB = mixB; p.sub = 0.0f;
     p.uni = 1; p.spread = 0.0f; p.drift = 1.0f;
     p.ftype = kLP24; p.cut = cut; p.res = res; p.envAmt = envAmt; p.kt = 0.3f;
     p.fenv = { 0.002f, decay, sus * 0.5f, 0.12f };
@@ -251,7 +253,8 @@ Sound bass808 (const char* name, float decay, float drop, float drive, float cli
 {
     Sound s = make (name, kEngVA, kFxDrive, {});
     VaP& p = s.va;
-    p.waveA = kSine; p.waveB = kTri; p.mixB = 0.12f; p.noise = click * 0.0f;
+    (void) click;                                   // the attack comes from the pitch drop alone
+    p.waveA = kSine; p.waveB = kTri; p.mixB = 0.12f; p.noise = 0.0f;
     p.uni = 1; p.spread = 0.0f; p.drift = 0.0f;
     p.ftype = kLP12; p.cut = 900.0f; p.res = 0.0f; p.envAmt = 1.0f; p.kt = 0.2f;
     p.fenv = { 0.001f, 0.2f, 0.0f, 0.1f };

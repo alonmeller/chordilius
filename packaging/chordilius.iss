@@ -48,4 +48,4 @@ Name: "{group}\Chordilius"; Filename: "{app}\Chordilius.exe"; Components: app
 Name: "{autodesktop}\Chordilius"; Filename: "{app}\Chordilius.exe"; Components: app; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Chordilius.exe"; Description: "Launch Chordilius"; Flags: nowait postinstall skipifsilent; Components: app
+Filename: "{app}\Chordilius.exe"; Description: "Launch Chordilius"; Flags: nowait postinstall skipifsilent runasoriginaluser; Components: app

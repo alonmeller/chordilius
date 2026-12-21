@@ -195,8 +195,10 @@ void Voice::renderVa (const Sound& s, float* L, float* R, int n, const RenderCtx
 
     const float cents = (p.vib * lfoFade + ctx.modWheel * 35.0f) * lfo + drift;
     const float f0 = midiToHz ((float) note + ctx.bend + glideOffset + pitchDrop + cents * 0.01f);
-    const float fA = f0 * std::exp2 (p.octA);
-    const float fB = f0 * std::exp2 (p.octB + (p.semiB + p.fineB * 0.01f) / 12.0f);
+    // The fine detune is split between the two oscillators (weighted by their mix) so the pair stays centred on pitch.
+    const float mixForTune = clampv (p.mixB, 0.0f, 1.0f);
+    const float fA = f0 * std::exp2 (p.octA - (p.fineB * mixForTune * 0.01f) / 12.0f);
+    const float fB = f0 * std::exp2 (p.octB + (p.semiB + p.fineB * (1.0f - mixForTune) * 0.01f) / 12.0f);
 
     const int u = clampv (p.uni, 1, kMaxUni);
     float incA[kMaxUni], incB[kMaxUni];

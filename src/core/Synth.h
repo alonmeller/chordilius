@@ -79,7 +79,12 @@ struct Sound
     int   fxMain = kFxReverb;
     float drive = 0.0f;      // used by bass sounds
     float glide = 0.0f;      // seconds, mono sounds only
-    void setName (const char* n) { std::strncpy (name, n, sizeof (name) - 1); name[sizeof (name) - 1] = 0; }
+    void setName (const char* n)
+    {
+        size_t i = 0;
+        for (; n != nullptr && n[i] != 0 && i + 1 < sizeof (name); ++i) name[i] = n[i];
+        for (; i < sizeof (name); ++i) name[i] = 0;
+    }
 };
 
 //------------------------------------------------------------------------------

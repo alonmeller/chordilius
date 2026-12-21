@@ -9,7 +9,8 @@
 
 namespace
 {
-class ChordiliusStandaloneApp final : public juce::JUCEApplication
+class ChordiliusStandaloneApp final : public juce::JUCEApplication,
+                                      private juce::Timer
 {
 public:
     ChordiliusStandaloneApp()
@@ -31,7 +32,7 @@ public:
     bool moreThanOneInstanceAllowed() override             { return true; }
     void anotherInstanceStarted (const juce::String&) override {}
 
-    static void pump (juce::AudioProcessor& p, juce::MidiBuffer& midi, int blocks, float* peakOut = nullptr)
+    static void pump (juce::AudioProcessor& p, juce::MidiBuffer& midi, int blocks, float* peakOut = nullptr, int* midiOutCount = nullptr)
     {
         juce::AudioBuffer<float> buffer (2, 256);
         float peak = 0.0f;
@@ -40,6 +41,7 @@ public:
             buffer.clear();
             p.processBlock (buffer, midi);
             peak = juce::jmax (peak, buffer.getMagnitude (0, 256));
+            if (midiOutCount != nullptr) *midiOutCount += midi.getNumEvents();      // what is left in the buffer is our MIDI output
             midi.clear();
         }
         if (peakOut != nullptr) *peakOut = peak;
@@ -47,15 +49,16 @@ public:
 
     int runSelfTest()
     {
-        std::unique_ptr<juce::AudioProcessor> p (createPluginFilter());
+        std::unique_ptr<juce::AudioProcessor> p (juce::createPluginFilterOfType (juce::AudioProcessor::wrapperType_Standalone));
         p->setPlayConfigDetails (0, 2, 48000.0, 256);
         p->prepareToPlay (48000.0, 256);
         juce::MidiBuffer midi;
         float silent = 0.0f, peak = 0.0f;
         pump (*p, midi, 20, &silent);
+        int midiOut = 0;
         midi.addEvent (juce::MidiMessage::noteOn (10, 42, 0.9f), 0);     // Maj pad in the SMK-25 profile
         midi.addEvent (juce::MidiMessage::noteOn (1, 48, 0.8f), 8);      // C in the chord zone
-        pump (*p, midi, 300, &peak);
+        pump (*p, midi, 300, &peak, &midiOut);
         midi.addEvent (juce::MidiMessage::noteOff (1, 48), 0);
         midi.addEvent (juce::MidiMessage::noteOff (10, 42), 0);
         pump (*p, midi, 40);
@@ -65,8 +68,29 @@ public:
         p->setStateInformation (state.getData(), (int) state.getSize());
         pump (*p, midi, 10);
 
-        const bool ok = silent < 1.0e-4f && peak > 0.01f && peak <= 1.0f && state.getSize() > 100;
-        std::cout << "selftest silent=" << silent << " peak=" << peak << " state=" << state.getSize() << (ok ? " OK" : " FAIL") << std::endl;
+        // the feedback guard: a flood of notes must pause the MIDI output
+        auto* proc = dynamic_cast<ChordiliusProcessor*> (p.get());
+        const bool pausedBefore = proc != nullptr && proc->midiOutPaused();
+        for (int i = 0; i < 400; ++i) midi.addEvent (juce::MidiMessage::noteOn (1, 60 + (i % 12), 0.5f), i % 256);
+        pump (*p, midi, 2);
+        int afterFlood = 0;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 72, 0.8f), 0);
+        pump (*p, midi, 4, nullptr, &afterFlood);
+        const bool guard = proc != nullptr && ! pausedBefore && proc->midiOutPaused() && afterFlood == 0;
+
+       #if JUCE_MAC
+        {   // how the app's own MIDI port looks from the input side (it must never be opened as an input)
+            auto out = juce::MidiOutput::createNewDevice ("Chordilius");
+            juce::Thread::sleep (400);
+            juce::String seen;
+            for (const auto& d : juce::MidiInput::getAvailableDevices()) seen << "[" << d.name << "] ";
+            std::cout << "selftest midi port " << (out != nullptr ? "created" : "NOT created") << "; inputs seen: " << seen << std::endl;
+        }
+       #endif
+
+        const bool ok = silent < 1.0e-4f && peak > 0.01f && peak <= 1.0f && state.getSize() > 100 && midiOut >= 4 && guard;
+        std::cout << "selftest silent=" << silent << " peak=" << peak << " state=" << state.getSize()
+                  << " midiOut=" << midiOut << " guard=" << (guard ? 1 : 0) << (ok ? " OK" : " FAIL") << std::endl;
         return ok ? 0 : 1;
     }
 
@@ -82,11 +106,14 @@ public:
         auto holder = std::make_unique<juce::StandalonePluginHolder> (appProperties.getUserSettings(),
                                                                       false, juce::String{}, nullptr,
                                                                       juce::Array<juce::StandalonePluginHolder::PluginInOuts>{},
-                                                                      true /* auto-open MIDI devices */);
+                                                                      false /* MIDI inputs are opened by timerCallback() below */);
         mainWindow.reset (new juce::StandaloneFilterWindow (getApplicationName(),
                                                             juce::Colour (0xff10221e),
                                                             std::move (holder)));
         mainWindow->setVisible (true);
+
+        timerCallback();
+        startTimer (500);
 
         if (commandLine.contains ("--snapshot"))
         {
@@ -126,8 +153,65 @@ public:
         }
     }
 
+    //==========================================================================
+    /** A MIDI input that would only bring our own MIDI output back in (an endless loop of notes). */
+    bool wouldLoopBack (const juce::MidiDeviceInfo& input) const
+    {
+        if (input.name.trim().equalsIgnoreCase ("Chordilius")) return true;          // the app's own output port
+
+        // a software loop-back port (IAC, loopMIDI...) that is also chosen as the MIDI output
+        auto& dm = mainWindow->pluginHolder->deviceManager;
+        const auto outId = dm.getDefaultMidiOutputIdentifier();
+        if (outId.isEmpty()) return false;
+        for (const auto& out : juce::MidiOutput::getAvailableDevices())
+            if (out.identifier == outId && out.name == input.name)
+            {
+                const auto lower = input.name.toLowerCase();
+                return lower.contains ("iac") || lower.contains ("loopmidi") || lower.contains ("loopbe")
+                    || lower.contains ("virtual") || lower.contains ("through") || lower.contains ("thru");
+            }
+        return false;
+    }
+
+    /** Opens every MIDI input as it appears (cable or Bluetooth), except the ones that would loop back. */
+    void timerCallback() override
+    {
+        if (mainWindow == nullptr) return;
+        auto& dm = mainWindow->pluginHolder->deviceManager;
+        const auto now = juce::MidiInput::getAvailableDevices();
+
+        if (now != lastMidiDevices)
+        {
+            for (const auto& old : lastMidiDevices)
+                if (! now.contains (old))
+                    dm.setMidiInputDeviceEnabled (old.identifier, false);
+
+            for (const auto& d : now)
+                if (! lastMidiDevices.contains (d) && ! wouldLoopBack (d))
+                    dm.setMidiInputDeviceEnabled (d.identifier, true);
+
+            lastMidiDevices = now;
+        }
+
+        for (const auto& d : now)
+        {
+            const bool blocked = wouldLoopBack (d);
+            if (blocked && dm.isMidiInputDeviceEnabled (d.identifier))
+            {
+                dm.setMidiInputDeviceEnabled (d.identifier, false);
+                heldBack.addIfNotAlreadyThere (d.identifier);
+            }
+            else if (! blocked && heldBack.contains (d.identifier))
+            {
+                heldBack.removeString (d.identifier);
+                dm.setMidiInputDeviceEnabled (d.identifier, true);
+            }
+        }
+    }
+
     void shutdown() override
     {
+        stopTimer();
         mainWindow = nullptr;
         appProperties.saveIfNeeded();
     }
@@ -154,6 +238,8 @@ public:
 private:
     juce::ApplicationProperties appProperties;
     std::unique_ptr<juce::StandaloneFilterWindow> mainWindow;
+    juce::Array<juce::MidiDeviceInfo> lastMidiDevices;
+    juce::StringArray heldBack;          // inputs switched off because they would loop back
 };
 }
 

@@ -48,7 +48,8 @@ private:
     void startStep (int s);
     void finish();
     juce::ComboBox profileBox;
-    juce::ToggleButton anyChannel { "Pads listen on every MIDI channel (needed in Ableton Live)" };
+    juce::ToggleButton anyChannel { "All pads, drum pads too, listen on every MIDI channel" };
+    juce::ToggleButton midiPort { "Send what I play to other music apps as MIDI" };
     juce::TextButton startButton { "QUICK SET-UP" }, skipButton { "SKIP STEP" }, resetButton { "BUILT-IN MAPPING" };
     int step = 0;                 // 0 idle, 1..4 running, 5 done
     int padCh = 10, padTop = -1, padBottom = -1, knobCh = 0, knobCC = -1, lowKey = -1;

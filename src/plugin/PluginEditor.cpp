@@ -704,13 +704,14 @@ public:
         // controller lamp
         auto& p = owner.proc;
         const bool activity = (juce::Time::getMillisecondCounter() - owner.lastActivityMs) < 140;
-        look::drawLed (g, { 738.0f, 34.0f }, 4.5f, activity ? look::amber : look::teal, activity || p.controllerConnected() || ! p.isStandalone());
+        look::drawLed (g, { 702.0f, 34.0f }, 4.5f, activity ? look::amber : look::teal, activity || p.controllerConnected() || ! p.isStandalone());
         g.setFont (look::label (11.5f, true));
         g.setColour (look::muted);
-        g.drawText ("CONTROLLER", juce::Rectangle<float> (750.0f, 17.0f, 160.0f, 13.0f), juce::Justification::centredLeft);
+        const int nameWidth = owner.bluetoothButton != nullptr ? 104 : 200;        // the Bluetooth button (Mac app) sits to its right
+        g.drawText ("CONTROLLER", juce::Rectangle<float> (714.0f, 17.0f, 100.0f, 13.0f), juce::Justification::centredLeft);
         g.setFont (look::text (14.0f));
         g.setColour (look::ivory);
-        g.drawFittedText (p.midiMap.profile (p.midiMap.currentProfile()).name, juce::Rectangle<int> (750, 30, 164, 18), juce::Justification::centredLeft, 1, 0.75f);
+        g.drawFittedText (p.midiMap.profile (p.midiMap.currentProfile()).name, juce::Rectangle<int> (714, 30, nameWidth, 18), juce::Justification::centredLeft, 1, 0.75f);
 
         // section rules and bank tags
         g.setColour (look::panelLine);
@@ -805,8 +806,8 @@ ChordiliusEditor::ChordiliusEditor (ChordiliusProcessor& p)
         slot->setBounds (area);
     };
     top (soundPrev, { 300, 14, 36, 40 }, "<", look::brass, chd::A_SOUND_PREV, act (chd::A_SOUND_PREV), nullptr);
-    top (soundName, { 340, 14, 332, 40 }, "", look::brass, -1, [this] { showSoundMenu (*soundName); }, nullptr);
-    top (soundNext, { 676, 14, 36, 40 }, ">", look::brass, chd::A_SOUND_NEXT, act (chd::A_SOUND_NEXT), nullptr);
+    top (soundName, { 340, 14, 300, 40 }, "", look::brass, -1, [this] { showSoundMenu (*soundName); }, nullptr);
+    top (soundNext, { 644, 14, 36, 40 }, ">", look::brass, chd::A_SOUND_NEXT, act (chd::A_SOUND_NEXT), nullptr);
     soundName->dynamicText = [this]
     {
         auto& en = proc.engine;
@@ -822,7 +823,7 @@ ChordiliusEditor::ChordiliusEditor (ChordiliusProcessor& p)
     top (settingsButton, { 1060, 14, 74, 40 }, "OPTIONS", look::brass, -1, [this] { openSettings(); }, nullptr);
    #if JUCE_MAC
     if (proc.isStandalone() && juce::BluetoothMidiDevicePairingDialogue::isAvailable())
-        top (bluetoothButton, { 850, 14, 68, 40 }, "BLUETOOTH", look::teal, -1,
+        top (bluetoothButton, { 824, 14, 94, 40 }, "BLUETOOTH", look::teal, -1,
              [] { juce::BluetoothMidiDevicePairingDialogue::open(); }, nullptr);
    #endif
 
@@ -853,8 +854,8 @@ ChordiliusEditor::~ChordiliusEditor()
     proc.midiMap.cancelRawCapture();
     for (auto& kv : qwertyDown)
     {
-        if (kv.second >= 0) proc.post (Command::KeyUp, kv.second);
-        else proc.post (Command::PadUp, -kv.second - 1);
+        if (kv.second.value >= 0) proc.post (Command::KeyUp, kv.second.value);
+        else proc.post (Command::PadUp, -kv.second.value - 1);
     }
     overlay.reset();
     if (alert != nullptr)
@@ -905,7 +906,7 @@ void ChordiliusEditor::timerCallback()
     ui.pulse = 0.5f + 0.5f * std::sin (phase * juce::MathConstants<float>::twoPi);
 
     const int activity = proc.midiActivityCounter();
-    if (activity != lastActivity) { lastActivity = activity; lastActivityMs = juce::Time::getMillisecondCounter(); canvas->repaint (724, 10, 30, 50); }
+    if (activity != lastActivity) { lastActivity = activity; lastActivityMs = juce::Time::getMillisecondCounter(); canvas->repaint (688, 10, 30, 50); }
     else if (juce::Time::getMillisecondCounter() - lastActivityMs < 400) canvas->repaint (724, 10, 30, 50);
 
     if (proc.midiMap.pollLearn()) { toast ("MIDI map", "Mapped"); canvas->repaint(); }
@@ -1201,6 +1202,34 @@ void ChordiliusEditor::openSettings()
 //------------------------------------------------------------------------------
 // Computer keyboard: the same layout most DAWs use. A W S E D F T G Y H U J = one octave,
 // K O L P ; ' continue upwards, Z / X shift octaves, 1-4 chord types, 5-8 extensions.
+/** The character printed on the key in a US layout, so the note keys also work while a Hebrew layout is active. */
+static juce::juce_wchar qwertyCharFor (const juce::KeyPress& k, bool& hebrew)
+{
+    const int code = k.getKeyCode();
+    if (code >= 'A' && code <= 'Z') { hebrew = false; return (juce::juce_wchar) (code + 32); }
+    if (code >= 'a' && code <= 'z') { hebrew = false; return (juce::juce_wchar) code; }
+
+    const juce::juce_wchar c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter() != 0 ? k.getTextCharacter() : (juce::juce_wchar) code);
+
+    // Hebrew letter -> the Latin character on the same key (standard SI-1452 layout)
+    static const juce::juce_wchar he[] =
+    {
+        0x05E9, 'a', 0x05D3, 's', 0x05D2, 'd', 0x05DB, 'f', 0x05E2, 'g', 0x05D9, 'h', 0x05D7, 'j', 0x05DC, 'k', 0x05DA, 'l', 0x05E3, ';',
+        0x05E7, 'e', 0x05E8, 'r', 0x05D0, 't', 0x05D8, 'y', 0x05D5, 'u', 0x05DF, 'i', 0x05DD, 'o', 0x05E4, 'p',
+        0x05D6, 'z', 0x05E1, 'x', 0x05D1, 'c', 0x05D4, 'v', 0x05E0, 'b', 0x05DE, 'n', 0x05E6, 'm', 0x05EA, ',', 0x05E5, '.'
+    };
+    for (size_t i = 0; i + 1 < sizeof (he) / sizeof (he[0]); i += 2)
+        if (c == he[i]) { hebrew = true; return he[i + 1]; }
+
+    if (c >= 'a' && c <= 'z') { hebrew = false; return c; }
+    if (hebrew)
+    {
+        if (c == '\'') return 'w';          // the W key types an apostrophe in the Hebrew layout
+        if (c == ',')  return '\'';         // ... and the apostrophe key types a comma
+    }
+    return c;
+}
+
 bool ChordiliusEditor::keyPressed (const juce::KeyPress& k)
 {
     if (overlay != nullptr)
@@ -1220,7 +1249,8 @@ bool ChordiliusEditor::keyPressed (const juce::KeyPress& k)
     if (code == juce::KeyPress::rightKey)      { proc.action (chd::A_SOUND_NEXT); return true; }
     if (code == juce::KeyPress::leftKey)       { proc.action (chd::A_SOUND_PREV); return true; }
 
-    const juce::juce_wchar ch = juce::CharacterFunctions::toLowerCase (k.getTextCharacter() != 0 ? k.getTextCharacter() : (juce::juce_wchar) code);
+    const juce::juce_wchar ch = qwertyCharFor (k, hebrewLayout);
+    const int altCode = (ch >= 'a' && ch <= 'z') ? (int) (ch - 32) : (int) ch;      // what the key is called on a Latin layout
     if (ch == 'z') { qwertyOctave = juce::jmax (-2, qwertyOctave - 1); toast ("Computer keyboard", "Octave " + juce::String (qwertyOctave)); return true; }
     if (ch == 'x') { qwertyOctave = juce::jmin (3, qwertyOctave + 1); toast ("Computer keyboard", "Octave " + juce::String (qwertyOctave)); return true; }
 
@@ -1231,14 +1261,14 @@ bool ChordiliusEditor::keyPressed (const juce::KeyPress& k)
     if (ni >= 0)
     {
         const int note = juce::jlimit (0, 127, (int) std::lround (proc.engine.getParam (chd::P_ZONE_LOW)) + ni + 12 * qwertyOctave);
-        qwertyDown[code] = note;
+        qwertyDown[code] = { note, altCode };
         proc.post (Command::KeyDown, note, 0, 0.8f);
         return true;
     }
     if (ch >= '1' && ch <= '8')
     {
         const int pad = (int) (ch - '1');
-        qwertyDown[code] = -(pad + 1);
+        qwertyDown[code] = { -(pad + 1), altCode };
         proc.post (Command::PadDown, pad, 0, 0.9f);
         return true;
     }
@@ -1250,10 +1280,11 @@ bool ChordiliusEditor::keyStateChanged (bool)
     bool any = false;
     for (auto it = qwertyDown.begin(); it != qwertyDown.end();)
     {
-        if (! juce::KeyPress::isKeyCurrentlyDown (it->first))
+        // (a key typed on a non-Latin layout may be tracked by the system under either code)
+        if (! juce::KeyPress::isKeyCurrentlyDown (it->first) && ! juce::KeyPress::isKeyCurrentlyDown (it->second.altCode))
         {
-            if (it->second >= 0) proc.post (Command::KeyUp, it->second);
-            else proc.post (Command::PadUp, -it->second - 1);
+            if (it->second.value >= 0) proc.post (Command::KeyUp, it->second.value);
+            else proc.post (Command::PadUp, -it->second.value - 1);
             it = qwertyDown.erase (it);
             any = true;
         }
@@ -1276,8 +1307,18 @@ void ChordiliusEditor::applyScenario (const juce::String& name)
         p.post (Command::KeyDown, 48, 0, 0.85f);
     }
     if (name == "map") { ui.mapMode = true; }
+    if (name == "bt" && bluetoothButton == nullptr)        // preview of the Mac layout on other systems
+    {
+        bluetoothButton = std::make_unique<Pill> (ui, "BLUETOOTH", look::teal, -1, [] {}, nullptr);
+        canvas->addAndMakeVisible (*bluetoothButton);
+        bluetoothButton->setBounds (824, 14, 94, 40);
+    }
     if (name == "drums") { p.setParam (chd::P_DRUM_MODE, 1.0f); p.setParam (chd::P_BEAT, 4.0f); }
     if (name == "setup") openSetup();
     if (name == "options") openSettings();
     canvas->repaint();
+
+    // let the picture show the chord rather than the "Perform: Strum" notice
+    juce::Component::SafePointer<ChordiliusEditor> safe (this);
+    juce::Timer::callAfterDelay (300, [safe] { if (safe != nullptr && safe->display != nullptr) safe->display->clearMessage(); });
 }

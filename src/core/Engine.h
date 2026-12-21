@@ -376,6 +376,7 @@ private:
     int idleTicks = 0;
     float recOnPos[128] {};
     float recBassOnPos = 0.0f;
+    float  dcInL = 0.0f, dcOutL = 0.0f, dcInR = 0.0f, dcOutR = 0.0f, dcInB = 0.0f, dcOutB = 0.0f;
     float  peakHold = 0.0f;
     float  bufL[64], bufR[64], sendL[64], sendR[64], bassBuf[64], drumL[64], drumR[64];
 };

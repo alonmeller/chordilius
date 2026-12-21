@@ -69,6 +69,10 @@ static const ParamInfo kParams[kNumParams] =
 
 const ParamInfo& paramInfo (int id) { return kParams[clampv (id, 0, (int) kNumParams - 1)]; }
 
+// The tempo dial covers 60-187 BPM, so that each of a MIDI knob's 127 steps is exactly one BPM.
+// (Tap tempo, the +/- nudge and host sync still reach the whole 40-240 range.)
+static constexpr float kKnobBpmMin = 60.0f;
+
 static const char* pick (const char* const* names, int count, int index)
 {
     return (index >= 0 && index < count) ? names[index] : "";
@@ -288,7 +292,7 @@ float Engine::getTargetNorm (int target) const
             if (getParam (P_BASS_ON) < 0.5f) return 0.0f;
             return (1.0f + std::round (getParam (P_BASS_SOUND))) / (float) bassSounds().size();
         case T_LOOP:         return norm (P_LOOP_LEN);
-        case T_BPM:          return norm (P_BPM);
+        case T_BPM:          return clampv ((getParam (P_BPM) - kKnobBpmMin) / 127.0f, 0.0f, 1.0f);
         case T_VOICING:      return norm (P_VOICING);
         case T_VOLUME:       return norm (P_MASTER);
         case T_PERF_PARAM:
@@ -462,7 +466,7 @@ void Engine::setTarget (int target, float norm)
             break;
         }
         case T_LOOP:         scaled (P_LOOP_LEN); break;
-        case T_BPM:          applyParam (P_BPM, std::round (40.0f + norm * 200.0f)); break;
+        case T_BPM:          applyParam (P_BPM, std::round (kKnobBpmMin + norm * 127.0f)); break;
         case T_VOICING:      scaled (P_VOICING); break;
         case T_VOLUME:       scaled (P_MASTER); break;
         case T_PERF_PARAM:
@@ -975,6 +979,14 @@ void Engine::renderBlock (float* L, float* R, int n)
 
     treble.render (bufL, bufR, n);
 
+    for (int i = 0; i < n; ++i)            // remove any DC the FM sounds produce
+    {
+        const float l = bufL[i] - dcInL + 0.9975f * dcOutL;
+        dcInL = bufL[i]; dcOutL = l; bufL[i] = l;
+        const float r = bufR[i] - dcInR + 0.9975f * dcOutR;
+        dcInR = bufR[i]; dcOutR = r; bufR[i] = r;
+    }
+
     const float flt = getParam (P_FILTER);
     if (flt < 0.995f)
     {
@@ -990,9 +1002,9 @@ void Engine::renderBlock (float* L, float* R, int n)
     for (int i = 0; i < n; ++i)
     {
         const float a = gTreble.tick (tTreble), b = gBass.tick (tBass), c = gBeats.tick (tBeats), d = gMaster.tick (tMaster);
-        trebleGain[i] = a * a * 0.65f;
+        trebleGain[i] = a * a * 1.00f;
         bassGain[i] = b * b * 0.90f;
-        beatsGain[i] = c * c * 1.20f;
+        beatsGain[i] = c * c * 1.00f;
         masterGain[i] = d * d * 1.56f;
     }
 
@@ -1015,13 +1027,15 @@ void Engine::renderBlock (float* L, float* R, int n)
     bass.render (bassBuf, bassR, n);
     const float drive = bass.getSound().drive;
     const float dGain = 1.0f + drive * 7.0f;
-    const float dNorm = 1.0f / std::tanh (std::min (3.0f, dGain) * 0.55f + 0.2f);
+    const float dNorm = std::pow (dGain, -0.6f);       // unity gain with no drive, gentle level boost as it rises
 
     int sp = scopePos.load (std::memory_order_relaxed);
     for (int i = 0; i < n; ++i)
     {
         float b = (bassBuf[i] + bassR[i]) * 0.7071f;
-        if (drive > 0.001f) b = std::tanh (b * dGain) * dNorm / (1.0f + drive * 1.2f);
+        if (drive > 0.001f) b = std::tanh (b * dGain) * dNorm;
+        const float bd = b - dcInB + 0.9975f * dcOutB;
+        dcInB = b; dcOutB = bd; b = bd;
         b *= bassGain[i];
 
         const float l = softClip ((bufL[i] + b + drumL[i]) * masterGain[i]);

@@ -251,7 +251,7 @@ static const Beat kBeats[] =
       { "X.....x...X..x..", "....X.......X...", NONE16, "x.x.x.x.x.x.x.x.", NONE16, NONE16, NONE16, NONE16 } },
     { "Half Time", 16, 4.0f, 1, 0.0f, 0,
       { "X.........x.....", "........X.......", NONE16, "x.x.x.x.x.x.x.x.", "..............x.", NONE16, NONE16, NONE16 } },
-    { "Autobahn", 16, 4.0f, 1, 0.0f, 0,
+    { "Motorway", 16, 4.0f, 1, 0.0f, 0,
       { "X...X.x.X...X.x.", "....X.......X...", NONE16, "x.x.x.x.x.x.x.x.", NONE16, NONE16, NONE16, NONE16 } },
     { "Soul Shuffle", 12, 4.0f, 1, 0.0f, 0,
       { "X.....X..x..", "...X.....X..", NONE12, "x.xx.xx.xx.x", NONE12, NONE12, NONE12, NONE12 } },
@@ -279,7 +279,7 @@ static const Beat kBeats[] =
       { "X...X...X...X...", "....x.......x...", NONE16, "ooxoooxoooxoooxo", "..x...x...x...x.", NONE16, NONE16, NONE16 } },
     { "Slow Dance", 16, 4.0f, 1, 0.0f, 0,
       { "X.........x.....", NONE16, "....X.......X...", "x.x.x.x.x.x.x.x.", "..............x.", NONE16, NONE16, NONE16 } },
-    { "Tom Tom Club", 16, 4.0f, 1, 0.0f, 0,
+    { "Tom Parade", 16, 4.0f, 1, 0.0f, 0,
       { "X.....x.X.......", "....X.......X...", NONE16, "x.x.x.x.x.x.x.x.", NONE16, "..........x...x.", ".............x..", "......x........." } },
 
     // ---------------------------------------------------------------- night set

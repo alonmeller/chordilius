@@ -17,8 +17,7 @@ ChordiliusProcessor::ChordiliusProcessor()
     midiMap.onChange = [this] { globalDirty = true; };
     loadGlobal();
 
-    if (juce::PluginHostType().isAbletonLive())
-        midiMap.setPadsAnyChannel (true);          // Live merges all MIDI channels before the plugin
+    midiMap.setInsideHost (! isStandalone());      // many hosts merge all MIDI channels before the plugin
 
     startTimerHz (20);
 }
@@ -26,6 +25,8 @@ ChordiliusProcessor::ChordiliusProcessor()
 ChordiliusProcessor::~ChordiliusProcessor()
 {
     stopTimer();
+    port.store (nullptr);
+    portOwner.reset();
     if (globalDirty) saveGlobal();
 }
 
@@ -147,6 +148,7 @@ void ChordiliusProcessor::handleMidi (const juce::MidiMessage& m, int offset)
         const int note = m.getNoteNumber();
         const bool on = m.isNoteOn();
         const float vel = m.getFloatVelocity();
+        if (on) ++noteOnBurst;
 
         int idx = -1;
         if (lk != nullptr)
@@ -248,9 +250,18 @@ void ChordiliusProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         }
     }
 
+    // Nobody plays hundreds of notes a second: if that many arrive, our own MIDI output is being fed back in.
+    if (sampleCounter - burstWindowStart > currentSampleRate) { burstWindowStart = sampleCounter; noteOnBurst = 0; }
+
     for (const auto meta : midi)
         handleMidi (meta.getMessage(), juce::jlimit (0, juce::jmax (0, n - 1), meta.samplePosition));
     midi.clear();
+
+    if (noteOnBurst > 300 && ! feedbackTripped.load (std::memory_order_relaxed))
+    {
+        feedbackTripped.store (true);
+        engine.addEvent (makeCmd (Command::Action, chd::A_PANIC), 0);
+    }
 
     // tempo and transport: the host if there is one, otherwise incoming MIDI clock
     chd::HostTime host;
@@ -287,14 +298,16 @@ void ChordiliusProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         engine.process (buffer.getWritePointer (0), tmp.get(), n, host);
     }
 
-    const auto* out = engine.midiOut();
-    for (int i = 0; i < engine.midiOutCount(); ++i)
-        midi.addEvent (juce::MidiMessage (out[i].status, out[i].d1, out[i].d2), juce::jlimit (0, juce::jmax (0, n - 1), out[i].offset));
+    if (! feedbackTripped.load (std::memory_order_relaxed))
+    {
+        const auto* out = engine.midiOut();
+        for (int i = 0; i < engine.midiOutCount(); ++i)
+            midi.addEvent (juce::MidiMessage (out[i].status, out[i].d1, out[i].d2), juce::jlimit (0, juce::jmax (0, n - 1), out[i].offset));
 
-   #if JUCE_MAC
-    if (virtualOut != nullptr && ! midi.isEmpty())
-        virtualOut->sendBlockOfMessages (midi, juce::Time::getMillisecondCounterHiRes(), currentSampleRate);
-   #endif
+        if (auto* p = port.load (std::memory_order_acquire))
+            if (! midi.isEmpty())
+                p->sendBlockOfMessages (midi, juce::Time::getMillisecondCounterHiRes(), currentSampleRate);
+    }
 
     sampleCounter += n;
 }
@@ -384,9 +397,46 @@ void ChordiliusProcessor::timerCallback()
         if (globalDirty) { globalDirty = false; saveGlobal(); }
     }
 
-   #if JUCE_MAC
-    if (isStandalone() && virtualOut == nullptr && (bool) prefsTree.getProperty ("virtualMidiOut", true) && timerTicks == 5)
-        virtualOut = juce::MidiOutput::createNewDevice ("Chordilius");
+    // ---- the app's MIDI output port
+    if (canHaveMidiPort())
+    {
+        const bool want = midiPortEnabled() && ! feedbackTripped.load();
+        if (want && portOwner == nullptr && timerTicks > 10)
+        {
+           #if JUCE_MAC || JUCE_LINUX
+            portOwner = juce::MidiOutput::createNewDevice ("Chordilius");
+           #endif
+            if (portOwner != nullptr)
+            {
+                portOwner->startBackgroundThread();
+                port.store (portOwner.get());
+            }
+            else
+            {
+                setMidiPortEnabled (false);
+                if (onToast) onToast ("The MIDI output port could not be created");
+            }
+        }
+        else if (! want && portOwner != nullptr)
+        {
+            if (port.exchange (nullptr) != nullptr) portCloseTicks = 20;      // give the audio thread a second to let go of it
+            else if (--portCloseTicks <= 0) portOwner.reset();
+        }
+    }
+
+    if (feedbackTripped.load() && ! feedbackAnnounced)
+    {
+        feedbackAnnounced = true;
+        if (onToast) onToast ("MIDI loop detected - MIDI output paused until restart");
+    }
+}
+
+bool ChordiliusProcessor::canHaveMidiPort() const
+{
+   #if JUCE_MAC || JUCE_LINUX
+    return isStandalone();
+   #else
+    return false;         // Windows has no virtual MIDI ports; pick a loopMIDI port in Audio/MIDI Settings instead
    #endif
 }
 
