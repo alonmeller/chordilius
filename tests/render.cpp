@@ -228,6 +228,79 @@ static int stats()
     return 0;
 }
 
+// Every effect at its maximum, one at a time and all together: looks for instability, clipping and endless tails.
+static int stress()
+{
+    const int sr = 48000;
+    int bad = 0;
+    std::printf ("%-22s %7s %7s %9s %9s %5s\n", "case", "peak", "rms", "tail 6s", "tail 20s", "nan");
+    for (int c = 0; c <= kNumFx + 2; ++c)
+    {
+        Engine e;
+        e.prepare (sr);
+        float L[256], R[256];
+        HostTime host;
+        double peak = 0, en = 0; long nans = 0; long count = 0;
+        auto run = [&] (double seconds, double* tailPeak)
+        {
+            for (int n = (int) (seconds * sr / 256.0); n > 0; --n)
+            {
+                e.process (L, R, 256, host);
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float v = L[i], w = R[i];
+                    if (! (v == v) || ! (w == w) || std::fabs (v) > 100.0f || std::fabs (w) > 100.0f) { ++nans; continue; }
+                    const double a = std::max (std::fabs (v), std::fabs (w));
+                    if (tailPeak != nullptr) *tailPeak = std::max (*tailPeak, a);
+                    else { peak = std::max (peak, a); en += (double) v * v; ++count; }
+                }
+            }
+        };
+        const char* name = c < kNumFx ? paramInfo (P_FX_REVERB + c).name : (c == kNumFx ? "all effects" : (c == kNumFx + 1 ? "all + beat + arp" : "all, filter closed"));
+        e.addEvent (cmd (Command::SetParam, P_SOUND, 0, c == kNumFx + 1 ? 56.0f : 33.0f), 0);
+        e.addEvent (cmd (Command::SetParam, P_FX_PIN, 0, 1.0f), 0);
+        run (0.05, nullptr);
+        for (int f = 0; f < kNumFx; ++f)
+            e.addEvent (cmd (Command::SetParam, P_FX_REVERB + f, 0, (c >= kNumFx || f == c) ? 1.0f : 0.0f), 0);
+        if (c == kNumFx + 1)
+        {
+            e.addEvent (cmd (Command::SetParam, P_PERF_MODE, 0, (float) kPerfArp2), 0);
+            e.addEvent (cmd (Command::SetParam, P_BEAT, 0, 9.0f), 0);
+            e.addEvent (cmd (Command::SetParam, P_ARP_RATE, 0, 5.0f), 0);
+        }
+        if (c == kNumFx + 2) e.addEvent (cmd (Command::SetParam, P_FILTER, 0, 0.0f), 0);
+        peak = 0; en = 0; count = 0;
+        const int roots[4] = { 48, 53, 55, 57 };
+        for (int k = 0; k < 8; ++k)
+        {
+            e.addEvent (cmd (Command::PadDown, (k & 1) ? kPadMin : kPadMaj, 0, 1.0f), 0);
+            e.addEvent (cmd (Command::PadDown, kPadm7, 0, 1.0f), 0);
+            e.addEvent (cmd (Command::PadDown, kPad9, 0, 1.0f), 0);
+            e.addEvent (cmd (Command::KeyDown, roots[k & 3], 0, 1.0f), 0);
+            e.addEvent (cmd (Command::KeyDown, 72 + (k % 5), 0, 1.0f), 0);          // a melody note on top
+            run (1.0, nullptr);
+            e.addEvent (cmd (Command::KeyUp, roots[k & 3]), 0);
+            e.addEvent (cmd (Command::KeyUp, 72 + (k % 5)), 0);
+            e.addEvent (cmd (Command::PadUp, (k & 1) ? kPadMin : kPadMaj), 0);
+            e.addEvent (cmd (Command::PadUp, kPadm7), 0);
+            e.addEvent (cmd (Command::PadUp, kPad9), 0);
+            run (0.05, nullptr);
+        }
+        e.addEvent (cmd (Command::SetParam, P_BEAT, 0, 0.0f), 0);
+        e.addEvent (cmd (Command::Action, A_STOP), 0);
+        double skip = 0, t6 = 0, t20 = 0;
+        run (6.0, &skip);
+        run (1.0, &t6);
+        run (13.0, &skip);
+        run (1.0, &t20);
+        const double rms = std::sqrt (en / (double) std::max (1L, count));
+        const bool flag = nans > 0 || peak > 1.0 || t20 > 0.002 || peak < 0.02;
+        if (flag) ++bad;
+        std::printf ("%-22s %7.3f %7.3f %9.5f %9.5f %5ld%s\n", name, peak, rms, t6, t20, nans, flag ? "  <<<" : "");
+    }
+    return bad == 0 ? 0 : 1;
+}
+
 // Writes one dry note per sound as raw float32 mono (tuning / sample-rate checks are done on these files).
 static int notes (const char* dir, int sr)
 {
@@ -266,6 +339,7 @@ static int notes (const char* dir, int sr)
 int main (int argc, char** argv)
 {
     if (argc >= 4 && std::strcmp (argv[1], "--notes") == 0) return notes (argv[2], std::atoi (argv[3]));
+    if (argc >= 2 && std::strcmp (argv[1], "--stress") == 0) return stress();
     if (argc >= 2 && std::strcmp (argv[1], "--stats") == 0) return stats();
     if (argc >= 3 && std::strcmp (argv[1], "--gains") == 0) return writeGains (argv[2]);
     if (argc >= 3 && std::strcmp (argv[1], "--demo") == 0)
