@@ -17,6 +17,7 @@ endif()
 
 option(CHORDILIUS_BUILD_PLUGIN "Build the plugin and standalone app (needs JUCE)" ON)
 option(CHORDILIUS_BUILD_TESTS  "Build the core test and offline-render tools"     ON)
+option(CHORDILIUS_LTO          "Link-time optimisation for the plugin"               ON)
 set(CHORDILIUS_JUCE_DIR "" CACHE PATH "Path to a local JUCE checkout (optional)")
 
 # ---- portable core (no JUCE) -------------------------------------------------
@@ -120,8 +121,11 @@ target_link_libraries(Chordilius
         ChordiliusData
         juce::juce_audio_utils
     PUBLIC
-        juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags)
+        juce::juce_recommended_config_flags)
+
+if(CHORDILIUS_LTO)
+    target_link_libraries(Chordilius PUBLIC juce::juce_recommended_lto_flags)
+endif()
 
 # The custom standalone application object lives only in the standalone target.
 if(TARGET Chordilius_Standalone)
