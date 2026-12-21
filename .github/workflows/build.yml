@@ -1,0 +1,160 @@
+name: Build Chordilius
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-tests:
+    name: Core tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build core
+        run: |
+          cmake -B build -DCHORDILIUS_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+      - name: Run tests
+        run: ./build/chordilius_tests
+
+  macos:
+    name: macOS (AU, VST3, app)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+          -DCHORDILIUS_BUILD_TESTS=OFF
+
+      - name: Build
+        run: cmake --build build --parallel 4
+
+      - name: Ad-hoc sign
+        run: |
+          A=build/Chordilius_artefacts/Release
+          for b in "$A/Standalone/Chordilius.app" "$A/AU/Chordilius.component" "$A/VST3/Chordilius.vst3"; do
+            codesign --force --deep --sign - "$b"
+            codesign --verify --verbose=2 "$b"
+            lipo -archs "$b/Contents/MacOS/Chordilius"
+          done
+
+      - name: Validate Audio Unit (auval)
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/Chordilius_artefacts/Release/AU/Chordilius.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 2
+          auval -v aumu Chdl Almr | tail -n 60
+
+      - name: Validate with pluginval
+        continue-on-error: true
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --timeout-ms 300000 --skip-gui-tests \
+            --validate "build/Chordilius_artefacts/Release/VST3/Chordilius.vst3"
+
+      - name: Standalone self-test
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          "build/Chordilius_artefacts/Release/Standalone/Chordilius.app/Contents/MacOS/Chordilius" --selftest || echo "selftest exit code $?"
+
+      - name: Package
+        run: |
+          A=build/Chordilius_artefacts/Release
+          STAGE="$RUNNER_TEMP/stage"
+          mkdir -p "$STAGE/Applications" "$STAGE/Library/Audio/Plug-Ins/Components" "$STAGE/Library/Audio/Plug-Ins/VST3" dist
+          cp -R "$A/Standalone/Chordilius.app" "$STAGE/Applications/"
+          cp -R "$A/AU/Chordilius.component"   "$STAGE/Library/Audio/Plug-Ins/Components/"
+          cp -R "$A/VST3/Chordilius.vst3"      "$STAGE/Library/Audio/Plug-Ins/VST3/"
+          pkgbuild --analyze --root "$STAGE" comp.plist
+          N=$(/usr/libexec/PlistBuddy -c "Print" comp.plist | grep -c "RootRelativeBundlePath")
+          for ((i=0; i<N; i++)); do
+            /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" comp.plist
+          done
+          chmod +x packaging/macos-scripts/postinstall
+          pkgbuild --root "$STAGE" --component-plist comp.plist \
+                   --scripts packaging/macos-scripts \
+                   --identifier com.alonmeller.chordilius.pkg \
+                   --version "1.0.${{ github.run_number }}" \
+                   --install-location / dist/Chordilius-macOS.pkg
+          (cd "$STAGE" && ditto -c -k --sequesterRsrc . "$GITHUB_WORKSPACE/dist/Chordilius-macOS-bundles.zip")
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chordilius-macos
+          path: dist/*
+
+  windows:
+    name: Windows (VST3, app)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -A x64 -DCHORDILIUS_BUILD_TESTS=OFF
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Validate with pluginval
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip" -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval
+          ./pluginval/pluginval.exe --strictness-level 5 --timeout-ms 300000 --skip-gui-tests --validate "build/Chordilius_artefacts/Release/VST3/Chordilius.vst3"
+          Write-Host "pluginval exit code $LASTEXITCODE"
+
+      - name: Package
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress | Out-Null
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "/DAppVersion=1.0.${{ github.run_number }}" "/DBuildDir=$PWD\build\Chordilius_artefacts\Release" "/DOutDir=$PWD\dist" packaging\chordilius.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "build\Chordilius_artefacts\Release\VST3\Chordilius.vst3","build\Chordilius_artefacts\Release\Standalone\Chordilius.exe" -DestinationPath dist\Chordilius-Windows-portable.zip
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chordilius-windows
+          path: dist/*
+
+  release:
+    name: Publish downloads
+    needs: [core-tests, macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          sleep 3
+          gh release create latest dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Chordilius 1.0.${{ github.run_number }}" \
+            --notes-file packaging/RELEASE_NOTES.md \
+            --latest
