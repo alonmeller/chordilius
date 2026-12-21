@@ -250,7 +250,7 @@ std::string noteName (int pitchClass, const KeySig* key)
 
 std::string noteNameWithOctave (int midiNote, const KeySig* key)
 {
-    return noteName (midiNote, key) + std::to_string (midiNote / 12 - 1);
+    return noteName (midiNote, key) + std::to_string (midiNote / 12 - 2);     // middle C (60) is C3, as in most DAWs
 }
 
 std::string keyName (const KeySig& key)
